@@ -403,6 +403,60 @@ export async function startWhatsApp() {
     if (type !== 'notify' && type !== 'append') return
     for (const message of messages) await saveMessage(message)
   })
+
+  socket.ev.on('messages.update', async (updates = []) => {
+    for (const update of updates) {
+      if (!update?.update?.message) continue
+      await saveMessage({
+        ...update.update,
+        key: update.key,
+      }, false)
+    }
+  })
+
+  socket.ev.on('messages.reaction', async (reactions = []) => {
+    for (const { key, reaction } of reactions) {
+      if (!key?.remoteJid || !key?.id || !reaction) continue
+      const reactionKey = reaction.key || {}
+      const reactorKey = reactionKey.id
+        ? reactionKey
+        : key
+      const remoteJid = key.remoteJid || key.remoteJidAlt
+      if (!remoteJid) continue
+      const targetId = key.id
+      await writeEvent({
+        type: 'message',
+        jid: remoteJid,
+        title: chatNames.get(remoteJid) || remoteJid,
+        sourceId: reactorKey.id,
+        timestamp: reaction.senderTimestampMs
+          ? new Date(Number(reaction.senderTimestampMs)).toISOString()
+          : new Date().toISOString(),
+        sender: reactorKey.fromMe ? 'You' : reactionKey.participant || reactorKey.remoteJid || remoteJid,
+        text: reaction.text || '',
+        media: null,
+        mediaError: null,
+        historical: false,
+        rawData: {
+          key: reactorKey,
+          messageTimestamp: reaction.senderTimestampMs
+            ? Math.floor(Number(reaction.senderTimestampMs) / 1000)
+            : undefined,
+          message: {
+            reactionMessage: {
+              text: reaction.text || '',
+              key: {
+                remoteJid,
+                fromMe: false,
+                id: targetId,
+              },
+            },
+          },
+        },
+      })
+      status.history.messages += 1
+    }
+  })
 }
 
 async function resetLocalPairing(snapshotName) {

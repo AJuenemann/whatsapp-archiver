@@ -319,7 +319,7 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
     assert 'data-open-chat="false"' in conversation
     assert "← Alle Chats" not in conversation
     assert 'value="Smoke Test"' in conversation
-    assert '<span class="reaction">😂</span>' in conversation
+    assert '<span class="reaction">😂</span>' not in conversation
     assert '<span class="reaction">☺️</span>' in conversation
     assert "reaction-event" not in conversation
     assert "Verschlüsselte Nachricht (Inhalt nicht verfügbar)" not in conversation

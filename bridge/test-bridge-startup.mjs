@@ -13,6 +13,13 @@ test('bridge boot starts the WhatsApp socket', async () => {
   )
 })
 
+test('bridge captures live reactions and message updates', async () => {
+  const source = await readFile(new URL('./index.mjs', import.meta.url), 'utf8')
+  assert.match(source, /socket\.ev\.on\('messages\.reaction'/)
+  assert.match(source, /socket\.ev\.on\('messages\.update'/)
+  assert.match(source, /reactionMessage/)
+})
+
 test('local pairing reset is POST-only and guarded by logged-out state', async () => {
   const source = await readFile(new URL('./index.mjs', import.meta.url), 'utf8')
   const logoutGuard = source.indexOf("if (status.state !== 'logged_out')")

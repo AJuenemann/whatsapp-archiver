@@ -444,7 +444,7 @@ def _reaction_details(message: Message) -> tuple[str, str] | None:
     key = reaction.get("key") if isinstance(reaction, dict) else None
     target_id = key.get("id") if isinstance(key, dict) else None
     text = reaction.get("text") if isinstance(reaction, dict) else None
-    if isinstance(target_id, str) and target_id and isinstance(text, str) and text:
+    if isinstance(target_id, str) and target_id and isinstance(text, str):
         return target_id, text
     return None
 
@@ -630,7 +630,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
             .group_by(Chat.id, Chat.title, Chat.identity_key)
             .order_by(Chat.title.collate("NOCASE"))
         ).all()
-        reactions_by_message: dict[int, list[str]] = {}
+        reactions_by_message: dict[int, dict[str, str]] = {}
         if selected_chat is not None:
             source_ids = {
                 source_key.split(":", 1)[0]: message_id
@@ -651,7 +651,12 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                 details = _reaction_details(reaction_message)
                 target_message_id = source_ids.get(details[0]) if details else None
                 if target_message_id is not None:
-                    reactions_by_message.setdefault(target_message_id, []).append(details[1])
+                    reactor = reaction_message.sender or reaction_message.source_key or str(reaction_message.id)
+                    reactions = reactions_by_message.setdefault(target_message_id, {})
+                    if details[1]:
+                        reactions[reactor] = details[1]
+                    else:
+                        reactions.pop(reactor, None)
 
         statement = (
             select(Message, Chat.title)
@@ -797,7 +802,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                         f'<button class="media-retry" type="button" data-message-id="{message.id}">{MEDIA_LABELS[kind]} erneut laden</button>'
                         f'<small class="media-retry-status" id="media-retry-{message.id}" hidden></small>'
                     )
-        reactions = reactions_by_message.get(message.id, [])
+        reactions = list(reactions_by_message.get(message.id, {}).values())
         reaction_html = (
             '<div class="message-reactions">{}</div>'.format(
                 "".join(f'<span class="reaction">{html.escape(_display_reaction(reaction))}</span>' for reaction in reactions)
