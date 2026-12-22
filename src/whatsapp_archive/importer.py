@@ -127,30 +127,31 @@ def ingest_whatsapp_event(event: dict, session_factory: Callable, media_root: Pa
         if isinstance(media, dict):
             relative_path = Path(str(media.get("path") or ""))
             media_path = (media_root / relative_path).resolve()
-            if (
-                media_path.is_relative_to(media_root.resolve())
-                and media_path.is_file()
-                and len(str(media.get("sha256") or "")) == 64
-            ):
-                exists = session.scalar(
-                    select(Media.id).where(Media.message_id == message.id, Media.sha256 == media["sha256"])
-                )
-                if exists is None:
-                    session.add(
-                        Media(
-                            message_id=message.id,
-                            original_name=_safe_media_name(str(media.get("name") or "attachment")),
-                            sha256=media["sha256"],
-                            stored_path=relative_path.as_posix(),
-                        )
+            sha256 = str(media.get("sha256") or "")
+            if len(sha256) != 64:
+                raise ValueError("WhatsApp event media checksum is invalid")
+            exists = session.scalar(
+                select(Media.id).where(Media.message_id == message.id, Media.sha256 == sha256)
+            )
+            if exists is None:
+                if not media_path.is_relative_to(media_root.resolve()):
+                    raise ValueError("WhatsApp event media path is outside the media directory")
+                if not media_path.is_file():
+                    raise FileNotFoundError("WhatsApp event media file is missing")
+                session.add(
+                    Media(
+                        message_id=message.id,
+                        original_name=_safe_media_name(str(media.get("name") or "attachment")),
+                        sha256=sha256,
+                        stored_path=relative_path.as_posix(),
                     )
-
+                )
 
 def scan_whatsapp_events(events_root: Path, session_factory: Callable, media_root: Path) -> int:
     events_root.mkdir(parents=True, exist_ok=True)
     now = time.monotonic()
     processed = 0
-    for path in sorted(events_root.glob("*.json")):
+    for path in sorted(path for path in events_root.iterdir() if path.suffix == ".json" and path.is_file()):
         if _EVENT_RETRY_AFTER.get(path, 0) > now:
             continue
         try:

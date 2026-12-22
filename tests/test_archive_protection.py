@@ -253,6 +253,21 @@ def test_pairing_reset_requires_successful_snapshot_and_retains_archive(monkeypa
     app.engine.dispose()
 
 
+def test_unreadable_event_spool_is_reported_in_protection_status(monkeypatch, tmp_path):
+    app = load_app(monkeypatch, tmp_path)
+    (app.WHATSAPP_EVENTS_DIR / "pending.json").write_text("{}", "utf-8")
+
+    def denied(*_args):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(app, "scan_whatsapp_events", denied)
+    assert app._scan_live_events() == 0
+
+    status = app._protection_status()
+    assert status["pending_events"] == 1
+    assert status["error"] == "WhatsApp-Ereigniswarteschlange kann nicht gelesen werden."
+
+
 def test_older_history_request_uses_oldest_archived_message_cursor(monkeypatch, tmp_path):
     app = load_app(monkeypatch, tmp_path)
     ingest_whatsapp_event(

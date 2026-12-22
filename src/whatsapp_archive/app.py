@@ -45,6 +45,7 @@ app = FastAPI(title="WhatsApp Archive", docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 _LIVE_REVISION = 0
 _PROTECTION_ERROR: str | None = None
+_EVENT_IMPORT_ERROR: str | None = None
 
 _INLINE_MEDIA_TYPES = {
     "image/jpeg",
@@ -155,9 +156,16 @@ async def _live_event_watcher() -> None:
 
 
 def _scan_live_events() -> int:
-    global _LIVE_REVISION
+    global _EVENT_IMPORT_ERROR, _LIVE_REVISION
     with ARCHIVE_LOCK:
-        processed = scan_whatsapp_events(WHATSAPP_EVENTS_DIR, SessionFactory, MEDIA_DIR)
+        try:
+            processed = scan_whatsapp_events(WHATSAPP_EVENTS_DIR, SessionFactory, MEDIA_DIR)
+        except OSError:
+            if _EVENT_IMPORT_ERROR is None:
+                logger.exception("Could not read WhatsApp event spool")
+            _EVENT_IMPORT_ERROR = "WhatsApp-Ereigniswarteschlange kann nicht gelesen werden."
+            return 0
+        _EVENT_IMPORT_ERROR = None
         _LIVE_REVISION += processed
         return processed
 
@@ -219,11 +227,20 @@ def _protection_status() -> dict:
         except (OSError, ValueError, KeyError, TypeError):
             logger.exception("Could not read archive snapshot status")
             return {"last_snapshot": None, "error": "Sicherungsstatus konnte nicht gelesen werden."}
+    try:
+        with os.scandir(WHATSAPP_EVENTS_DIR) as entries:
+            pending_events = sum(
+                1 for entry in entries if entry.name.endswith(".json") and entry.is_file()
+            )
+        event_error = _EVENT_IMPORT_ERROR
+    except OSError:
+        pending_events = None
+        event_error = "WhatsApp-Ereigniswarteschlange kann nicht gelesen werden."
     return {
         "last_snapshot": latest,
-        "pending_events": sum(1 for _ in WHATSAPP_EVENTS_DIR.glob("*.json")),
+        "pending_events": pending_events,
         "independent_copy_required": True,
-        "error": _PROTECTION_ERROR,
+        "error": _PROTECTION_ERROR or event_error,
     }
 
 

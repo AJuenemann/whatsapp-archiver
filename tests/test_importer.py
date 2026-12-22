@@ -1,12 +1,15 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import create_engine, func, inspect, select
 
 from whatsapp_archive.database import create_database
+from whatsapp_archive import importer
 from whatsapp_archive.importer import ingest_whatsapp_event, scan_whatsapp_events
-from whatsapp_archive.models import Chat, Message, MessageVersion
+from whatsapp_archive.models import Chat, Media, Message, MessageVersion
 
 
 class LiveEventTests(unittest.TestCase):
@@ -87,6 +90,47 @@ class LiveEventTests(unittest.TestCase):
         with self.session_factory() as session:
             message = session.scalar(select(Message))
             self.assertEqual(message.text, "Bridge event imported through the archive queue")
+
+    def test_missing_event_media_keeps_event_for_retry(self):
+        events_root = self.root / "events"
+        events_root.mkdir()
+        self.media_root.mkdir()
+        event_path = events_root / "event-with-media.json"
+        event_path.write_text(json.dumps({
+            "type": "message",
+            "jid": "123@g.us",
+            "sourceId": "photo-1",
+            "timestamp": "2025-01-01T00:00:00Z",
+            "text": "Photo",
+            "media": {"path": "photo.jpg", "sha256": "a" * 64},
+        }), "utf-8")
+
+        with patch.object(importer, "SCAN_RETRY_DELAY_SECONDS", 0):
+            self.assertEqual(scan_whatsapp_events(events_root, self.session_factory, self.media_root), 0)
+            self.assertTrue(event_path.exists())
+            with self.session_factory() as session:
+                self.assertEqual(session.scalar(select(func.count(Message.id))), 0)
+
+            (self.media_root / "photo.jpg").write_bytes(b"photo")
+            self.assertEqual(scan_whatsapp_events(events_root, self.session_factory, self.media_root), 1)
+
+        self.assertFalse(event_path.exists())
+        with self.session_factory() as session:
+            self.assertEqual(session.scalar(select(func.count(Media.id))), 1)
+
+    def test_unreadable_event_spool_raises_instead_of_appearing_empty(self):
+        events_root = self.root / "events"
+        events_root.mkdir()
+        original_iterdir = Path.iterdir
+
+        def denied(path):
+            if path == events_root:
+                raise PermissionError("access denied")
+            return original_iterdir(path)
+
+        with patch.object(Path, "iterdir", denied):
+            with self.assertRaises(PermissionError):
+                scan_whatsapp_events(events_root, self.session_factory, self.media_root)
 
     def test_existing_sqlite_schema_gains_whatsapp_message_columns(self):
         legacy_path = self.root / "legacy.db"

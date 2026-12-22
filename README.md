@@ -21,6 +21,8 @@ sudo chown -R "$(id -u):$(id -g)" data
 
 Dabei bleiben die Archivdateien erhalten.
 
+Bei direkten `docker compose`-Befehlen `LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)` mitgeben. Ohne diese Werte verwendet Compose standardmäßig UID/GID 10001; abweichende Rechte können den Zugriff auf Ereignisse und Medien blockieren.
+
 Beenden, ohne Archivdaten zu löschen:
 
 ```sh
@@ -38,6 +40,8 @@ Wenn ein Bild, Video, Audio, Dokument oder Sticker beim ersten Empfang nicht lok
 Beim Wechseln zwischen Chats bleibt die Scrollposition der eigenständig scrollbar angezeigten Chatliste erhalten; der Hauptbereich beginnt beim neuen Chat wieder oben. Antworten auf einen WhatsApp-Status werden im Gespräch als solche gekennzeichnet; verfügbarer zitierter Status-Text und bereits archivierte Status-Bilder werden direkt am Antwortbeitrag angezeigt.
 
 Neue Mediendownloads werden vor dem Speichern mit der übermittelten WhatsApp-SHA-256-Prüfsumme und Dateigröße verglichen, sofern diese Metadaten vorhanden sind. Abweichungen werden als Fehler behandelt, nicht als erfolgreiche Sicherung.
+
+Der Viewer meldet einen Fehler, wenn die Ereigniswarteschlange nicht lesbar ist, statt dann fälschlich null ausstehende Ereignisse anzuzeigen. Ereignisse mit noch fehlenden Mediendateien bleiben zur Wiederholung in der Warteschlange.
 
 Für eine vollständige Medienprüfung müssen auch Downloadverweise in zitierten Nachrichten und Link-Favicons berücksichtigt werden. Der lokale Retry-Endpunkt akzeptiert dazu einen `part`-Queryparameter mit dem aus den archivierten Rohdaten ermittelten Feldpfad. Zitatdateien werden mit ihrer ursprünglichen Nachrichtenkennung angefordert, aber als zusätzliche Datei an der zitierenden Archivnachricht gespeichert; es werden keine ursprünglichen Nachrichten oder Zeitstempel erfunden. Bereits archivierte Dateien mit derselben Prüfsumme müssen nicht erneut geladen werden. Ein Album enthält selbst keine Datei: Seine angekündigten Elemente müssen als separate Nachrichten vorliegen.
 
