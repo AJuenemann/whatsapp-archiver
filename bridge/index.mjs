@@ -28,18 +28,22 @@ const mediaRoot = path.join(dataRoot, 'media', 'whatsapp')
 const backupRoot = path.resolve(process.env.ARCHIVE_BACKUP_DIR || path.join(dataRoot, 'backups'))
 const port = Number(process.env.BRIDGE_PORT || 8765)
 const maxRetryMediaRequestBytes = 2 * 1024 * 1024
+const maxHistoryRequestBytes = 32 * 1024
+const historyFetchCount = 50
+const historyFetchCooldownMs = 60_000
 const testMode = process.env.WHATSAPP_BRIDGE_MODE === 'mock'
 const logger = pino({ level: 'silent' })
 const chatNames = new Map()
 const knownChatIds = new Set()
 const lidToPhone = new Map()
 const phoneToLids = new Map()
+const historyFetches = new Map()
 let authKeys = null
 const status = {
   state: testMode ? 'mock' : 'starting',
   paired: false,
   qrDataUrl: null,
-  history: { chats: 0, messages: 0, progress: null },
+  history: { chats: 0, messages: 0, progress: null, failedMessages: 0 },
   lastError: null,
   lastConnectionCheckAt: null,
   lastConnectedAt: null,
@@ -379,13 +383,25 @@ export async function startWhatsApp() {
     }
   })
 
-  socket.ev.on('messaging-history.set', async ({ chats = [], contacts = [], messages = [], lidPnMappings = [], progress, isLatest }) => {
-    status.state = isLatest ? 'connected' : 'syncing_history'
-    status.history.progress = progress ?? null
+  socket.ev.on('messaging-history.set', async ({
+    chats = [], contacts = [], messages = [], lidPnMappings = [], progress, isLatest, syncType,
+  }) => {
+    const onDemand = syncType === proto.HistorySync.HistorySyncType.ON_DEMAND
+    if (!onDemand) {
+      status.state = isLatest ? 'connected' : 'syncing_history'
+      status.history.progress = progress ?? null
+    }
     await saveLidMappings(lidPnMappings)
     for (const contact of contacts) await saveContact(contact)
     for (const chat of chats) await saveChat(chat)
-    for (const message of messages) await saveMessage(message, true)
+    for (const message of messages) {
+      try {
+        await saveMessage(message, true)
+      } catch (error) {
+        status.history.failedMessages += 1
+        console.error('WhatsApp history message could not be archived', { name: error?.name || 'Error' })
+      }
+    }
   })
 
   socket.ev.on('chats.upsert', async (chats) => {
@@ -491,7 +507,7 @@ async function resetLocalPairing(snapshotName) {
     status.paired = false
     status.qrDataUrl = null
     status.lastError = null
-    status.history = { chats: 0, messages: 0, progress: null }
+    status.history = { chats: 0, messages: 0, progress: null, failedMessages: 0 }
     reconnectScheduled = false
     await startWhatsApp()
     return status
@@ -559,6 +575,71 @@ async function retryVideo(message, part = '') {
 
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname
+  if (request.method === 'POST' && pathname === '/history/fetch') {
+    let body
+    try {
+      const chunks = []
+      let size = 0
+      for await (const chunk of request) {
+        size += chunk.length
+        if (size > maxHistoryRequestBytes) {
+          response.writeHead(413).end()
+          return
+        }
+        chunks.push(chunk)
+      }
+      body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch {
+      response.writeHead(400).end()
+      return
+    }
+    const { key, timestamp } = body || {}
+    if (
+      !key ||
+      typeof key.remoteJid !== 'string' ||
+      key.remoteJid.length > 255 ||
+      key.remoteJid === 'status@broadcast' ||
+      key.remoteJid.endsWith('@broadcast') ||
+      typeof key.id !== 'string' ||
+      !key.id ||
+      key.id.length > 255 ||
+      typeof key.fromMe !== 'boolean' ||
+      !Number.isSafeInteger(timestamp) ||
+      timestamp <= 0 ||
+      timestamp > Date.now() + 60_000
+    ) {
+      response.writeHead(400).end()
+      return
+    }
+    if (!status.paired || activeSocket?.ws?.isOpen !== true) {
+      response.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      response.end(JSON.stringify({ error: 'WhatsApp ist nicht verbunden.' }))
+      return
+    }
+    const retryAfter = Math.ceil(
+      (historyFetchCooldownMs - (Date.now() - (historyFetches.get(key.remoteJid) || 0))) / 1000,
+    )
+    if (retryAfter > 0) {
+      response.writeHead(429, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+        'retry-after': String(retryAfter),
+      })
+      response.end(JSON.stringify({ error: 'Für diesen Chat wurde gerade ein Verlaufabruf gestartet.' }))
+      return
+    }
+    try {
+      await activeSocket.fetchMessageHistory(historyFetchCount, key, timestamp)
+      historyFetches.set(key.remoteJid, Date.now())
+      response.writeHead(202, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      response.end(JSON.stringify({ state: 'requested', count: historyFetchCount }))
+    } catch (error) {
+      console.error('WhatsApp older-history request failed', { name: error?.name || 'Error' })
+      response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      response.end(JSON.stringify({ error: 'WhatsApp konnte den älteren Verlauf nicht anfordern.' }))
+    }
+    return
+  }
   if (request.method === 'POST' && pathname === '/media/retry') {
     try {
       const chunks = []

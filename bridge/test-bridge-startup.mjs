@@ -20,6 +20,15 @@ test('bridge captures live reactions and message updates', async () => {
   assert.match(source, /reactionMessage/)
 })
 
+test('bridge requests bounded older chat history on demand', async () => {
+  const source = await readFile(new URL('./index.mjs', import.meta.url), 'utf8')
+  assert.match(source, /pathname === '\/history\/fetch'/)
+  assert.match(source, /historyFetchCount = 50/)
+  assert.match(source, /historyFetchCooldownMs = 60_000/)
+  assert.match(source, /activeSocket\.fetchMessageHistory\(historyFetchCount, key, timestamp\)/)
+  assert.match(source, /syncType === proto\.HistorySync\.HistorySyncType\.ON_DEMAND/)
+})
+
 test('bridge periodically checks and reconnects the WhatsApp socket', async () => {
   const source = await readFile(new URL('./index.mjs', import.meta.url), 'utf8')
   assert.match(source, /setInterval\(runConnectionWatchdog, 60_000\)/)

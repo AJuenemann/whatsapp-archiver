@@ -252,6 +252,75 @@ def test_pairing_reset_requires_successful_snapshot_and_retains_archive(monkeypa
     app.engine.dispose()
 
 
+def test_older_history_request_uses_oldest_archived_message_cursor(monkeypatch, tmp_path):
+    app = load_app(monkeypatch, tmp_path)
+    ingest_whatsapp_event(
+        {
+            "type": "message",
+            "jid": "123@s.whatsapp.net",
+            "sourceId": "oldest:in:",
+            "timestamp": "2025-01-01T00:00:00Z",
+            "text": "Oldest archived message",
+            "rawData": {
+                "key": {"remoteJid": "123@s.whatsapp.net", "id": "oldest", "fromMe": False},
+            },
+        },
+        app.SessionFactory,
+        app.MEDIA_DIR,
+    )
+    with app.SessionFactory() as session:
+        chat_id = session.scalar(select(Chat.id))
+    calls = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, *args):
+            return b'{"state":"requested","count":50}'
+
+    def request_history(request, timeout):
+        assert request.full_url == f"{app.WHATSAPP_BRIDGE_URL}/history/fetch"
+        assert timeout == 10
+        calls.append(json.loads(request.data))
+        return Response()
+
+    monkeypatch.setattr(app, "urlopen", request_history)
+    response = app.request_older_chat_history(chat_id, same_origin_request())
+    assert response.status_code == 202
+    assert json.loads(response.body) == {"state": "requested", "count": 50}
+    assert calls == [{
+        "key": {"remoteJid": "123@s.whatsapp.net", "id": "oldest", "fromMe": False},
+        "timestamp": 1735689600000,
+    }]
+    app.engine.dispose()
+
+
+def test_older_history_request_requires_same_origin_and_a_valid_cursor(monkeypatch, tmp_path):
+    app = load_app(monkeypatch, tmp_path)
+    ingest_whatsapp_event(
+        {"type": "chat", "jid": "123@s.whatsapp.net", "title": "No messages"},
+        app.SessionFactory,
+        app.MEDIA_DIR,
+    )
+    with app.SessionFactory() as session:
+        chat_id = session.scalar(select(Chat.id))
+    monkeypatch.setattr(app, "urlopen", lambda *args, **kwargs: pytest.fail("No history cursor is available"))
+    with pytest.raises(HTTPException) as origin_error:
+        app.request_older_chat_history(
+            chat_id,
+            SimpleNamespace(headers={"origin": "http://evil.invalid"}, base_url="http://127.0.0.1:8000/"),
+        )
+    assert origin_error.value.status_code == 403
+    with pytest.raises(HTTPException) as cursor_error:
+        app.request_older_chat_history(chat_id, same_origin_request())
+    assert cursor_error.value.status_code == 409
+    app.engine.dispose()
+
+
 def test_all_messages_are_reachable_offline_with_keyset_pagination(monkeypatch, tmp_path):
     app = load_app(monkeypatch, tmp_path)
     monkeypatch.setattr(app, "_whatsapp_status", lambda: {"state": "logged_out"})
@@ -375,7 +444,7 @@ let reloads = 0;
 let submitted;
 const form = {contains: element => element === input, addEventListener: (_event, handler) => {submitted = handler;}};
 const input = {value: 'Typing alias', defaultValue: 'My local alias', closest: () => form};
-const element = {textContent: '', hidden: false, replaceChildren() {}};
+const element = {textContent: '', hidden: false, addEventListener() {}, replaceChildren() {}};
 global.document = {
   activeElement: null, addEventListener() {},
   querySelector: selector => selector.endsWith('input') ? input : form,

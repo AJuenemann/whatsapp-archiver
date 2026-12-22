@@ -257,6 +257,64 @@ def whatsapp_connection_status() -> JSONResponse:
     return JSONResponse(_whatsapp_status(), headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/chats/{chat_id}/history/backfill")
+def request_older_chat_history(chat_id: int, request: FastAPIRequest) -> JSONResponse:
+    origin = request.headers.get("origin")
+    if origin is None or origin.rstrip("/") != str(request.base_url).rstrip("/"):
+        raise HTTPException(status_code=403, detail="Same-origin request required")
+    with SessionFactory() as session:
+        if session.get(Chat, chat_id) is None:
+            raise HTTPException(status_code=404, detail="Chat nicht gefunden")
+        oldest = session.scalar(
+            select(Message)
+            .where(Message.chat_id == chat_id, Message.raw_data.is_not(None))
+            .order_by(Message.sent_at, Message.id)
+            .limit(1)
+        )
+        if oldest is None:
+            raise HTTPException(status_code=409, detail="Für diesen Chat fehlt ein WhatsApp-Verlaufcursor")
+        try:
+            raw_data = json.loads(oldest.raw_data)
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=409, detail="Der älteste Archivdatensatz ist ungültig") from error
+        key = raw_data.get("key") if isinstance(raw_data, dict) else None
+        remote_jid = key.get("remoteJid") or key.get("remoteJidAlt") if isinstance(key, dict) else None
+        message_id = key.get("id") if isinstance(key, dict) else None
+        from_me = key.get("fromMe") if isinstance(key, dict) else None
+        if (
+            not isinstance(remote_jid, str)
+            or not isinstance(message_id, str)
+            or not message_id
+            or not isinstance(from_me, bool)
+        ):
+            raise HTTPException(status_code=409, detail="Der älteste Archivdatensatz hat keinen WhatsApp-Verlaufcursor")
+        timestamp = int(oldest.sent_at.replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+    bridge_request = Request(
+        f"{WHATSAPP_BRIDGE_URL}/history/fetch",
+        data=json.dumps({
+            "key": {"remoteJid": remote_jid, "id": message_id, "fromMe": from_me},
+            "timestamp": timestamp,
+        }).encode("utf-8"),
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(bridge_request, timeout=10) as response:
+            result = json.load(response)
+        return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
+    except HTTPError as error:
+        logger.warning("Older history request failed for chat %s: HTTP %s", chat_id, error.code)
+        try:
+            detail = json.load(error)
+        except (ValueError, OSError):
+            detail = {"error": "Älterer Verlauf konnte nicht angefordert werden"}
+        return JSONResponse(detail, status_code=error.code, headers={"Cache-Control": "no-store"})
+    except (OSError, ValueError) as error:
+        logger.exception("Could not request older history for chat %s", chat_id)
+        raise HTTPException(status_code=503, detail="Älterer Verlauf konnte nicht angefordert werden") from error
+
+
 @app.post("/api/whatsapp/pairing/reset")
 def reset_whatsapp_pairing(request: FastAPIRequest) -> JSONResponse:
     origin = request.headers.get("origin")
@@ -631,9 +689,13 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
     archive_counts = "{} Chats · {} Nachrichten im Archiv".format(
         whatsapp_status.get("archived_chats", 0), whatsapp_status.get("archived_messages", 0)
     )
-    history_progress = (whatsapp_status.get("history") or {}).get("progress")
+    history_status = whatsapp_status.get("history") or {}
+    history_progress = history_status.get("progress")
     if history_progress is not None:
         archive_counts += f" · Synchronisierung {html.escape(str(history_progress))}%"
+    failed_history_messages = int(history_status.get("failedMessages") or 0)
+    if failed_history_messages:
+        archive_counts += f" · {failed_history_messages} Nachrichten beim Import fehlgeschlagen"
     bridge_error = whatsapp_status.get("lastError")
     if bridge_error:
         connection_warning = str(bridge_error)
@@ -910,6 +972,13 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
             f'<input name="name" maxlength="500" required value="{html.escape(selected_title, quote=True)}" aria-label="Anzeigename">'
             '<button type="submit">Anzeigename speichern</button></form>'
         )
+    history_backfill_html = ""
+    if selected_chat is not None:
+        history_backfill_html = (
+            f'<div class="history-backfill"><button type="button" id="history-backfill" data-chat-id="{selected_chat}">'
+            'Ältere WhatsApp-Nachrichten anfordern</button>'
+            '<small id="history-backfill-status" aria-live="polite" hidden></small></div>'
+        )
     chat_sidebar = (
         f'<aside><div class="chat-sidebar-heading"><h2>Chats · {len(visible_chats)}</h2></div>'
         f'<nav class="chat-list">{"".join(chat_links)}</nav>'
@@ -969,6 +1038,8 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
     #connection-notifications:disabled:hover {{ background: var(--muted); }}
     .archive-info {{ display: grid; gap: 5px; padding-top: 10px; border-top: 1px solid var(--line); }}
     .archive-info p {{ margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }}
+    .history-backfill {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }}
+    .history-backfill small {{ color: var(--muted); line-height: 1.4; }}
     .layout {{ display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); align-items: start; gap: 32px; padding-top: 26px; }}
     .conversation-layout {{ grid-template-columns: minmax(0, 1fr); }}
     aside {{ position: sticky; top: 12px; display: flex; flex-direction: column; max-height: calc(100vh - 24px); min-height: 0; border-right: 1px solid var(--line); padding-right: 22px; }}
@@ -1061,6 +1132,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         </div>
         <div class="feed">{''.join(message_html)}</div>
         {pagination}
+        {history_backfill_html}
       </section>
     </div>
   </main>
@@ -1124,6 +1196,29 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         let archiveActionInProgress = false;
         let archiveActionError = null;
         let aliasSubmitting = false;
+        document.getElementById('history-backfill')?.addEventListener('click', async (event) => {{
+            const button = event.currentTarget;
+            const status = document.getElementById('history-backfill-status');
+            const originalLabel = button.textContent;
+            button.disabled = true;
+            button.textContent = 'Abruf wird angefordert …';
+            try {{
+                const response = await fetch(`/api/chats/${{button.dataset.chatId}}/history/backfill`, {{ method: 'POST' }});
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.detail || result.error || 'Älterer Verlauf konnte nicht angefordert werden');
+                status.textContent = `Anfrage nach ${{result.count}} älteren Nachrichten gesendet. WhatsApp muss sie noch bereitstellen.`;
+                status.hidden = false;
+                window.setTimeout(() => {{
+                    button.disabled = false;
+                    button.textContent = originalLabel;
+                }}, 60_000);
+            }} catch (error) {{
+                status.textContent = error.message;
+                status.hidden = false;
+                button.disabled = false;
+                button.textContent = originalLabel;
+            }}
+        }});
         document.querySelector('.contact-name-form')?.addEventListener('submit', () => {{
             aliasSubmitting = true;
         }});
@@ -1209,7 +1304,8 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                 const labels = {{ bridge_unavailable: 'Bridge nicht erreichbar', starting: 'Verbindung startet', pairing_required: 'QR-Kopplung erforderlich', connected: 'Verbunden', syncing_history: 'Chatverlauf wird synchronisiert', reconnecting: 'Verbindung wird wiederhergestellt', logged_out: 'Abgemeldet', error: 'Verbindungsfehler', mock: 'Testmodus' }};
                 document.getElementById('connection-state').textContent = labels[state.state] || 'Unbekannter Status';
                 document.getElementById('connection-counts').textContent = `${{state.archived_chats}} Chats · ${{state.archived_messages}} Nachrichten im Archiv` +
-                    (protection.pending_events ? ` · ${{protection.pending_events}} ausstehende Ereignisse` : '');
+                    (protection.pending_events ? ` · ${{protection.pending_events}} ausstehende Ereignisse` : '') +
+                    (state.history?.failedMessages ? ` · ${{state.history.failedMessages}} Nachrichten beim Import fehlgeschlagen` : '');
                 const liveRevision = Number(state.live_revision || 0);
                 const changedSinceRender = liveRevision !== renderedLiveRevision;
                 if (changedSinceRender && liveRevision === previousLiveRevision) {{
