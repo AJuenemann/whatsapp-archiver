@@ -45,7 +45,7 @@ Der Reupload-Fallback berücksichtigt HTTP 403, 404 und 410 sowie das von Bailey
 
 Die Antwort auf eine Reupload-Anforderung wird höchstens 60 Sekunden abgewartet. Bei Zeitüberschreitung oder Verbindungsabbruch werden die zugehörigen Ereignislistener entfernt und der Versuch freigegeben. Eine ausbleibende Telefonantwort blockiert dadurch keine weiteren Versuche. Auch ein auf dem Telefon abspielbares Video ist damit noch nicht garantiert für das verknüpfte Gerät abrufbar.
 
-Baileys `7.0.0-rc14` ist nicht offiziell mit WhatsApp verbunden oder von Meta unterstützt. Die Bibliothek kann nach Änderungen am WhatsApp-Web-Protokoll ausfallen; WhatsApp garantiert keine vollständige Synchronisierung der gesamten Vergangenheit. Der erste History-Sync ist daher best effort. Die Session nur für das eigene Konto verwenden; das lokale Konto kann durch WhatsApp abgemeldet oder eingeschränkt werden. Für einen isolierten Verbindungstest kann `WHATSAPP_BRIDGE_MODE=mock` gesetzt werden; damit wird kein QR erzeugt und kein Konto kontaktiert.
+Baileys ist nicht offiziell mit WhatsApp verbunden oder von Meta unterstützt. Die Bibliothek kann nach Änderungen am WhatsApp-Web-Protokoll ausfallen; WhatsApp garantiert keine vollständige Synchronisierung der gesamten Vergangenheit. Der erste History-Sync ist daher best effort. Die Session nur für das eigene Konto verwenden; das lokale Konto kann durch WhatsApp abgemeldet oder eingeschränkt werden. Für einen isolierten Verbindungstest kann `WHATSAPP_BRIDGE_MODE=mock` gesetzt werden; damit wird kein QR erzeugt und kein Konto kontaktiert.
 
 ## Grenzen und Datenschutz
 

@@ -351,6 +351,7 @@ export async function startWhatsApp() {
     }
     if (update.connection === 'close') {
       const code = update.lastDisconnect?.error?.output?.statusCode
+      const errorName = update.lastDisconnect?.error?.name
       status.qrDataUrl = null
       if (code === DisconnectReason.loggedOut) {
         status.state = 'logged_out'
@@ -358,12 +359,17 @@ export async function startWhatsApp() {
         status.lastError = 'WhatsApp hat die verknüpfte Sitzung abgemeldet.'
       } else if (!reconnectScheduled) {
         status.state = 'reconnecting'
+        status.lastError = code
+          ? `WhatsApp-Verbindungsfehler (HTTP ${code}${errorName ? `, ${errorName}` : ''})`
+          : errorName || null
         reconnectScheduled = true
-        setTimeout(() => startWhatsApp().catch((error) => {
-          status.state = 'error'
-          status.lastError = error?.name || 'ConnectionError'
+        setTimeout(() => {
           reconnectScheduled = false
-        }), 2000).unref()
+          startWhatsApp().catch((error) => {
+            status.state = 'error'
+            status.lastError = error?.name || 'ConnectionError'
+          })
+        }, 2000).unref()
       }
     }
   })

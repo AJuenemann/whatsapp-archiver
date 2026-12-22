@@ -106,7 +106,7 @@ export async function reuploadMedia(message, socket, timeoutMs = 60000) {
     }, timeoutMs)
     socket.ev.on('messages.media-update', onMediaUpdate)
     socket.ev.on('connection.update', onConnectionUpdate)
-    // Baileys rc14's updateMediaMessage waits indefinitely and retains its listeners.
+    // Some Baileys versions make updateMediaMessage wait indefinitely and retain listeners.
     Promise.resolve().then(() => socket.sendNode(request)).catch(error => finish(error))
   })
   const media = decryptMediaRetryData(result.media, content.mediaKey, message.key.id)
