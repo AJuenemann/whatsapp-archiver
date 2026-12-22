@@ -954,6 +954,16 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
     button {{ padding: 8px 16px; background: var(--green); border-color: var(--green); color: var(--white); cursor: pointer; font-weight: 600; }}
     button:hover {{ background: #0e543f; }}
     button:disabled {{ background: var(--muted); border-color: var(--muted); cursor: not-allowed; opacity: 0.85; }}
+    .archive-tools {{ display: grid; gap: 12px; margin: 16px 0 0; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); }}
+    .archive-tool-actions {{ display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 32px; }}
+    .archive-tool {{ display: grid; justify-items: start; gap: 6px; min-width: 220px; }}
+    .archive-tool-label {{ color: var(--muted); font-size: 12px; font-weight: 600; }}
+    .archive-tool-help {{ max-width: 420px; line-height: 1.4; }}
+    #connection-notifications {{ background: var(--white); border-color: var(--line); color: var(--ink); }}
+    #connection-notifications:hover {{ background: var(--paper); }}
+    #connection-notifications:disabled:hover {{ background: var(--muted); }}
+    .archive-info {{ display: grid; gap: 5px; padding-top: 10px; border-top: 1px solid var(--line); }}
+    .archive-info p {{ margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }}
     .layout {{ display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); align-items: start; gap: 32px; padding-top: 26px; }}
     .conversation-layout {{ grid-template-columns: minmax(0, 1fr); }}
     aside {{ position: sticky; top: 12px; display: flex; flex-direction: column; max-height: calc(100vh - 24px); min-height: 0; border-right: 1px solid var(--line); padding-right: 22px; }}
@@ -1019,13 +1029,22 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
             <div class="connection-copy"><p class="connection-state" id="connection-state">{state_label}</p><small class="connection-counts" id="connection-counts">{archive_counts}</small>{bridge_error_html}</div>
             <div id="pairing-area">{qr_panel}</div>
         </section>
-        <section aria-live="polite">
-            <button type="button" id="archive-snapshot">Archiv absichern</button>
-            <button type="button" id="connection-notifications">Verbindungsalarme aktivieren</button>
-            <small id="connection-notifications-help" class="connection-counts" hidden></small>
-            <small id="archive-protection">{html.escape(protection_label)}</small>
-            <p class="connection-counts">Sicherungen unter backups separat auf ein anderes Laufwerk kopieren.
-            Eine lokale Sicherung schützt nicht vor Laufwerksausfall.</p>
+        <section class="archive-tools" aria-label="Archiv und Benachrichtigungen">
+            <div class="archive-tool-actions">
+                <div class="archive-tool">
+                    <span class="archive-tool-label">Archiv</span>
+                    <button type="button" id="archive-snapshot">Archiv absichern</button>
+                </div>
+                <div class="archive-tool">
+                    <span class="archive-tool-label">Verbindungsbenachrichtigungen</span>
+                    <button type="button" id="connection-notifications">Verbindungsalarme aktivieren</button>
+                    <small id="connection-notifications-help" class="connection-counts archive-tool-help" hidden></small>
+                </div>
+            </div>
+            <div class="archive-info">
+                <small id="archive-protection">{html.escape(protection_label)}</small>
+                <p>Sicherungen unter backups separat auf ein anderes Laufwerk kopieren. Eine lokale Sicherung schützt nicht vor Laufwerksausfall.</p>
+            </div>
         </section>
         <div class="layout{conversation_class}">
             {chat_sidebar}
