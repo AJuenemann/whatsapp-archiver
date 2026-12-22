@@ -953,6 +953,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
     input, button {{ min-height: 42px; border: 1px solid var(--line); border-radius: 4px; background: var(--white); color: var(--ink); font: inherit; padding: 8px 10px; }}
     button {{ padding: 8px 16px; background: var(--green); border-color: var(--green); color: var(--white); cursor: pointer; font-weight: 600; }}
     button:hover {{ background: #0e543f; }}
+    button:disabled {{ background: var(--muted); border-color: var(--muted); cursor: not-allowed; opacity: 0.85; }}
     .layout {{ display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); align-items: start; gap: 32px; padding-top: 26px; }}
     .conversation-layout {{ grid-template-columns: minmax(0, 1fr); }}
     aside {{ position: sticky; top: 12px; display: flex; flex-direction: column; max-height: calc(100vh - 24px); min-height: 0; border-right: 1px solid var(--line); padding-right: 22px; }}
@@ -1021,6 +1022,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         <section aria-live="polite">
             <button type="button" id="archive-snapshot">Archiv absichern</button>
             <button type="button" id="connection-notifications">Verbindungsalarme aktivieren</button>
+            <small id="connection-notifications-help" class="connection-counts" hidden></small>
             <small id="archive-protection">{html.escape(protection_label)}</small>
             <p class="connection-counts">Sicherungen unter backups separat auf ein anderes Laufwerk kopieren.
             Eine lokale Sicherung schützt nicht vor Laufwerksausfall.</p>
@@ -1139,9 +1141,14 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         }}
         function updateConnectionNotificationButton() {{
             const button = document.getElementById('connection-notifications');
+            const help = document.getElementById('connection-notifications-help');
             if (!button) return;
             if (!('Notification' in window)) {{
                 button.hidden = true;
+                if (help) {{
+                    help.textContent = 'Dieser Browser unterstützt keine Verbindungsbenachrichtigungen.';
+                    help.hidden = false;
+                }}
                 return;
             }}
             button.textContent = Notification.permission === 'granted'
@@ -1150,6 +1157,18 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                     ? 'Verbindungsalarme blockiert'
                     : 'Verbindungsalarme aktivieren';
             button.disabled = Notification.permission === 'denied';
+            button.title = Notification.permission === 'denied'
+                ? 'Browserbenachrichtigungen sind für diese Seite blockiert.'
+                : '';
+            if (help) {{
+                if (Notification.permission === 'denied') {{
+                    help.textContent = 'Browser-Einstellungen für diese Seite öffnen und Benachrichtigungen auf „Zulassen“ setzen.';
+                    help.hidden = false;
+                }} else {{
+                    help.replaceChildren();
+                    help.hidden = true;
+                }}
+            }}
         }}
         updateConnectionNotificationButton();
         async function refreshWhatsAppStatus() {{
