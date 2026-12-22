@@ -1109,6 +1109,19 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
             ));
         }}
         const connectionProblemStates = {{ reconnecting: true, error: true, logged_out: true, pairing_required: true, bridge_unavailable: true }};
+        const dailySyncNotificationKey = 'whatsapp-archive-last-sync-notification';
+        function notifyDailySyncCompletion(previousState, nextState) {{
+            if (!('Notification' in window) || Notification.permission !== 'granted') return;
+            if (previousState !== 'syncing_history' || nextState !== 'connected') return;
+            const lastNotification = Number(localStorage.getItem(dailySyncNotificationKey) || '0');
+            const now = Date.now();
+            if (lastNotification && now - lastNotification < 24 * 60 * 60 * 1000) return;
+            localStorage.setItem(dailySyncNotificationKey, String(now));
+            new Notification('WhatsApp-Synchronisierung abgeschlossen', {{
+                body: 'Der WhatsApp-Archivabgleich wurde erfolgreich beendet.',
+                tag: 'whatsapp-sync-completed',
+            }});
+        }}
         function notifyConnectionTransition(previousState, nextState, lastError) {{
             if (!('Notification' in window) || Notification.permission !== 'granted') return;
             if (previousState === null) return;
@@ -1171,6 +1184,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                 error.textContent = state.lastError ||
                     (warningStates[state.state] ? 'Verbindungsproblem erkannt. Automatische Prüfung läuft alle 60 Sekunden.' : '');
                 error.hidden = !error.textContent;
+                notifyDailySyncCompletion(previousConnectionState, state.state);
                 notifyConnectionTransition(previousConnectionState, state.state, state.lastError);
                 previousConnectionState = state.state;
                 const area = document.getElementById('pairing-area');
@@ -1228,7 +1242,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
             if (notificationButton && 'Notification' in window) {{
                 if (Notification.permission === 'granted') {{
                     new Notification('WhatsApp-Verbindungsalarme sind aktiv', {{
-                        body: 'Meldungen erfolgen nur bei Verbindungsproblemen oder deren Wiederherstellung.',
+                        body: 'Verbindungsprobleme werden sofort gemeldet. Abgeschlossene Synchronisierungen höchstens einmal täglich.',
                         tag: 'whatsapp-connection-setup',
                     }});
                 }} else if (Notification.permission !== 'denied') {{
@@ -1236,7 +1250,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                     updateConnectionNotificationButton();
                     if (permission === 'granted') {{
                         new Notification('WhatsApp-Verbindungsalarme sind aktiv', {{
-                            body: 'Meldungen erfolgen nur bei Verbindungsproblemen oder deren Wiederherstellung.',
+                            body: 'Verbindungsprobleme werden sofort gemeldet. Abgeschlossene Synchronisierungen höchstens einmal täglich.',
                             tag: 'whatsapp-connection-setup',
                         }});
                     }}

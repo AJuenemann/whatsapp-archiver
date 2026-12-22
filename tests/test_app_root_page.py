@@ -324,6 +324,8 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
     assert '<span class="reaction">☺️</span>' in conversation
     assert '<span class="reaction">👍</span>' in conversation
     assert 'id="connection-notifications"' in conversation
+    assert '24 * 60 * 60 * 1000' in conversation
+    assert 'WhatsApp-Synchronisierung abgeschlossen' in conversation
     assert "syncing_history" not in conversation[conversation.find("notifyConnectionTransition"): conversation.find("notifyConnectionTransition") + 1200]
     assert "reaction-event" not in conversation
     assert "Verschlüsselte Nachricht (Inhalt nicht verfügbar)" not in conversation
