@@ -1020,6 +1020,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         </section>
         <section aria-live="polite">
             <button type="button" id="archive-snapshot">Archiv absichern</button>
+            <button type="button" id="connection-notifications">Verbindungsalarme aktivieren</button>
             <small id="archive-protection">{html.escape(protection_label)}</small>
             <p class="connection-counts">Sicherungen unter backups separat auf ein anderes Laufwerk kopieren.
             Eine lokale Sicherung schützt nicht vor Laufwerksausfall.</p>
@@ -1093,6 +1094,7 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         const renderedLiveRevision = Number({whatsapp_status.get('live_revision', 0)});
         let previousLiveRevision = null;
         let stableLiveRevisionPolls = 0;
+        let previousConnectionState = null;
         let archiveActionInProgress = false;
         let archiveActionError = null;
         let aliasSubmitting = false;
@@ -1106,6 +1108,37 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                 input.closest('form').contains(document.activeElement)
             ));
         }}
+        const connectionProblemStates = {{ reconnecting: true, error: true, logged_out: true, pairing_required: true, bridge_unavailable: true }};
+        function notifyConnectionTransition(previousState, nextState, lastError) {{
+            if (!('Notification' in window) || Notification.permission !== 'granted') return;
+            if (previousState === null) return;
+            if (connectionProblemStates[previousState] !== true && connectionProblemStates[nextState] === true) {{
+                new Notification('WhatsApp-Verbindung unterbrochen', {{
+                    body: lastError || 'Der Archiver versucht automatisch, die Verbindung wiederherzustellen.',
+                    tag: 'whatsapp-connection-problem',
+                }});
+            }} else if (connectionProblemStates[previousState] === true && nextState === 'connected') {{
+                new Notification('WhatsApp-Verbindung wiederhergestellt', {{
+                    body: 'Die Live-Synchronisierung ist wieder aktiv.',
+                    tag: 'whatsapp-connection-recovered',
+                }});
+            }}
+        }}
+        function updateConnectionNotificationButton() {{
+            const button = document.getElementById('connection-notifications');
+            if (!button) return;
+            if (!('Notification' in window)) {{
+                button.hidden = true;
+                return;
+            }}
+            button.textContent = Notification.permission === 'granted'
+                ? 'Verbindungsalarme aktiv'
+                : Notification.permission === 'denied'
+                    ? 'Verbindungsalarme blockiert'
+                    : 'Verbindungsalarme aktivieren';
+            button.disabled = Notification.permission === 'denied';
+        }}
+        updateConnectionNotificationButton();
         async function refreshWhatsAppStatus() {{
             try {{
                 const response = await fetch('/api/whatsapp/status', {{ cache: 'no-store' }});
@@ -1137,7 +1170,9 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                 const warningStates = {{'reconnecting': true, 'starting': true, 'error': true, 'logged_out': true}};
                 error.textContent = state.lastError ||
                     (warningStates[state.state] ? 'Verbindungsproblem erkannt. Automatische Prüfung läuft alle 60 Sekunden.' : '');
-                error.hidden = !state.lastError;
+                error.hidden = !error.textContent;
+                notifyConnectionTransition(previousConnectionState, state.state, state.lastError);
+                previousConnectionState = state.state;
                 const area = document.getElementById('pairing-area');
                 if (archiveActionInProgress) return;
                 if (state.qrDataUrl) {{
@@ -1189,6 +1224,25 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
             }}
         }});
         document.addEventListener('click', async (event) => {{
+            const notificationButton = event.target.closest('#connection-notifications');
+            if (notificationButton && 'Notification' in window) {{
+                if (Notification.permission === 'granted') {{
+                    new Notification('WhatsApp-Verbindungsalarme sind aktiv', {{
+                        body: 'Meldungen erfolgen nur bei Verbindungsproblemen oder deren Wiederherstellung.',
+                        tag: 'whatsapp-connection-setup',
+                    }});
+                }} else if (Notification.permission !== 'denied') {{
+                    const permission = await Notification.requestPermission();
+                    updateConnectionNotificationButton();
+                    if (permission === 'granted') {{
+                        new Notification('WhatsApp-Verbindungsalarme sind aktiv', {{
+                            body: 'Meldungen erfolgen nur bei Verbindungsproblemen oder deren Wiederherstellung.',
+                            tag: 'whatsapp-connection-setup',
+                        }});
+                    }}
+                }}
+                return;
+            }}
             const button = event.target.closest('#pairing-reset');
             if (!button || button.disabled || archiveActionInProgress) return;
             if (!window.confirm('Zuerst wird das Archiv gesichert und geprüft. Nur bei Erfolg wird die lokale WhatsApp-Sitzung entfernt und ein neuer QR-Code angefordert. Fortfahren?')) return;
