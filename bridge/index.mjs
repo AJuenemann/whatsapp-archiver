@@ -41,10 +41,14 @@ const status = {
   qrDataUrl: null,
   history: { chats: 0, messages: 0, progress: null },
   lastError: null,
+  lastConnectionCheckAt: null,
+  lastConnectedAt: null,
+  reconnectAttempts: 0,
 }
 let reconnectScheduled = false
 let resetInProgress = false
 let activeSocket = null
+let watchdogInProgress = false
 
 await Promise.all([secureDirectory(authRoot), secureDirectory(eventRoot), secureDirectory(mediaRoot)])
 
@@ -347,6 +351,7 @@ export async function startWhatsApp() {
       status.paired = true
       status.qrDataUrl = null
       status.lastError = null
+      status.lastConnectedAt = new Date().toISOString()
       reconnectScheduled = false
     }
     if (update.connection === 'close') {
@@ -628,6 +633,45 @@ const server = createServer(async (request, response) => {
 })
 
 server.listen(port, '0.0.0.0')
+
+async function runConnectionWatchdog() {
+  if (watchdogInProgress || testMode) return
+  watchdogInProgress = true
+  status.lastConnectionCheckAt = new Date().toISOString()
+  try {
+    const websocketOpen = activeSocket?.ws?.isOpen === true
+    const socketClosed = activeSocket?.ws?.isClosed === true
+    const unhealthyConnectedState = status.state === 'connected' && !websocketOpen
+    const needsReconnect = unhealthyConnectedState ||
+      ((status.state === 'starting' || status.state === 'reconnecting' || status.state === 'error') &&
+        !reconnectScheduled)
+
+    if (!needsReconnect) return
+    reconnectScheduled = true
+    status.reconnectAttempts += 1
+    status.state = 'reconnecting'
+    status.lastError = socketClosed
+      ? 'WhatsApp-WebSocket ist geschlossen. Automatische Wiederverbindung wird geprüft.'
+      : 'Verbindungsprüfung: keine offene WhatsApp-Verbindung.'
+    if (activeSocket?.ws?.close) {
+      try {
+        await activeSocket.ws.close()
+      } catch {}
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    reconnectScheduled = false
+    await startWhatsApp()
+  } catch (error) {
+    status.state = 'error'
+    status.lastError = error?.name || 'ConnectionWatchdogError'
+    reconnectScheduled = false
+  } finally {
+    watchdogInProgress = false
+  }
+}
+
+setInterval(runConnectionWatchdog, 60_000).unref()
+
 if (!testMode && process.env.WHATSAPP_BRIDGE_TEST_MODE !== '1') {
   startWhatsApp().catch((error) => {
     status.state = 'error'

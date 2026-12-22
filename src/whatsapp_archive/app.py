@@ -635,9 +635,15 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
     if history_progress is not None:
         archive_counts += f" · Synchronisierung {html.escape(str(history_progress))}%"
     bridge_error = whatsapp_status.get("lastError")
+    if bridge_error:
+        connection_warning = str(bridge_error)
+    elif whatsapp_status.get("state") in {"reconnecting", "starting", "error", "logged_out"}:
+        connection_warning = "Verbindungsproblem erkannt. Automatische Prüfung läuft alle 60 Sekunden."
+    else:
+        connection_warning = ""
     bridge_error_html = (
-        f'<small id="connection-error" class="connection-error">{html.escape(str(bridge_error))}</small>'
-        if bridge_error
+        f'<small id="connection-error" class="connection-error">{html.escape(connection_warning)}</small>'
+        if connection_warning
         else '<small id="connection-error" class="connection-error" hidden></small>'
     )
     with SessionFactory() as session:
@@ -1128,7 +1134,9 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
                     return;
                 }}
                 const error = document.getElementById('connection-error');
-                error.textContent = state.lastError || '';
+                const warningStates = {{'reconnecting': true, 'starting': true, 'error': true, 'logged_out': true}};
+                error.textContent = state.lastError ||
+                    (warningStates[state.state] ? 'Verbindungsproblem erkannt. Automatische Prüfung läuft alle 60 Sekunden.' : '');
                 error.hidden = !state.lastError;
                 const area = document.getElementById('pairing-area');
                 if (archiveActionInProgress) return;

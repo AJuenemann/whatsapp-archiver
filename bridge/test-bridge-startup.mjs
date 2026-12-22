@@ -20,6 +20,14 @@ test('bridge captures live reactions and message updates', async () => {
   assert.match(source, /reactionMessage/)
 })
 
+test('bridge periodically checks and reconnects the WhatsApp socket', async () => {
+  const source = await readFile(new URL('./index.mjs', import.meta.url), 'utf8')
+  assert.match(source, /setInterval\(runConnectionWatchdog, 60_000\)/)
+  assert.match(source, /lastConnectionCheckAt/)
+  assert.match(source, /reconnectAttempts/)
+  assert.match(source, /needsReconnect/)
+})
+
 test('local pairing reset is POST-only and guarded by logged-out state', async () => {
   const source = await readFile(new URL('./index.mjs', import.meta.url), 'utf8')
   const logoutGuard = source.indexOf("if (status.state !== 'logged_out')")
