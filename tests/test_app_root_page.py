@@ -347,6 +347,7 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
     assert 'id="connection-notifications"' in conversation
     assert 'id="connection-notifications-help"' in conversation
     assert 'id="history-backfill"' in conversation
+    assert 'id="history-backfill-before"' in conversation
     assert "history/backfill" in conversation
     assert 'Browser-Einstellungen für diese Seite öffnen' in conversation
     assert '24 * 60 * 60 * 1000' in conversation

@@ -5,6 +5,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -296,6 +297,61 @@ def test_older_history_request_uses_oldest_archived_message_cursor(monkeypatch, 
         "key": {"remoteJid": "123@s.whatsapp.net", "id": "oldest", "fromMe": False},
         "timestamp": 1735689600000,
     }]
+    app.engine.dispose()
+
+
+def test_older_history_request_can_target_a_gap_by_date(monkeypatch, tmp_path):
+    app = load_app(monkeypatch, tmp_path)
+    for source_id, timestamp in (
+        ("before-gap", "2025-01-01T00:00:00Z"),
+        ("after-gap", "2025-03-01T00:00:00Z"),
+    ):
+        ingest_whatsapp_event(
+            {
+                "type": "message",
+                "jid": "123@s.whatsapp.net",
+                "sourceId": f"{source_id}:in:",
+                "timestamp": timestamp,
+                "text": source_id,
+                "rawData": {
+                    "key": {"remoteJid": "123@s.whatsapp.net", "id": source_id, "fromMe": False},
+                },
+            },
+            app.SessionFactory,
+            app.MEDIA_DIR,
+        )
+    with app.SessionFactory() as session:
+        chat_id = session.scalar(select(Chat.id))
+    calls = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, *args):
+            return b'{"state":"requested","count":50}'
+
+    def request_history(request, timeout):
+        calls.append(json.loads(request.data))
+        return Response()
+
+    monkeypatch.setattr(app, "urlopen", request_history)
+    response = app.request_older_chat_history(
+        chat_id, same_origin_request(), from_date=date(2025, 2, 1),
+    )
+    assert response.status_code == 202
+    assert calls == [{
+        "key": {"remoteJid": "123@s.whatsapp.net", "id": "after-gap", "fromMe": False},
+        "timestamp": 1740787200000,
+    }]
+    with pytest.raises(HTTPException) as no_later_cursor:
+        app.request_older_chat_history(
+            chat_id, same_origin_request(), from_date=date(2025, 4, 1),
+        )
+    assert no_later_cursor.value.status_code == 409
     app.engine.dispose()
 
 

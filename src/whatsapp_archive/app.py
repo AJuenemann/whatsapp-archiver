@@ -10,7 +10,7 @@ import mimetypes
 import os
 import sqlite3
 from typing import Annotated
-from datetime import timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -258,23 +258,30 @@ def whatsapp_connection_status() -> JSONResponse:
 
 
 @app.post("/api/chats/{chat_id}/history/backfill")
-def request_older_chat_history(chat_id: int, request: FastAPIRequest) -> JSONResponse:
+def request_older_chat_history(
+    chat_id: int, request: FastAPIRequest, from_date: date | None = None,
+) -> JSONResponse:
     origin = request.headers.get("origin")
     if origin is None or origin.rstrip("/") != str(request.base_url).rstrip("/"):
         raise HTTPException(status_code=403, detail="Same-origin request required")
     with SessionFactory() as session:
         if session.get(Chat, chat_id) is None:
             raise HTTPException(status_code=404, detail="Chat nicht gefunden")
-        oldest = session.scalar(
-            select(Message)
-            .where(Message.chat_id == chat_id, Message.raw_data.is_not(None))
-            .order_by(Message.sent_at, Message.id)
-            .limit(1)
-        )
-        if oldest is None:
+        cursor_query = select(Message).where(Message.chat_id == chat_id, Message.raw_data.is_not(None))
+        if from_date is not None:
+            cursor_query = cursor_query.where(
+                Message.sent_at >= datetime.combine(from_date, time.min)
+            )
+        cursor_message = session.scalar(cursor_query.order_by(Message.sent_at, Message.id).limit(1))
+        if cursor_message is None:
+            if from_date is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Ab diesem Datum gibt es keine archivierte Nachricht als Verlaufcursor",
+                )
             raise HTTPException(status_code=409, detail="Für diesen Chat fehlt ein WhatsApp-Verlaufcursor")
         try:
-            raw_data = json.loads(oldest.raw_data)
+            raw_data = json.loads(cursor_message.raw_data)
         except (TypeError, ValueError) as error:
             raise HTTPException(status_code=409, detail="Der älteste Archivdatensatz ist ungültig") from error
         key = raw_data.get("key") if isinstance(raw_data, dict) else None
@@ -288,7 +295,7 @@ def request_older_chat_history(chat_id: int, request: FastAPIRequest) -> JSONRes
             or not isinstance(from_me, bool)
         ):
             raise HTTPException(status_code=409, detail="Der älteste Archivdatensatz hat keinen WhatsApp-Verlaufcursor")
-        timestamp = int(oldest.sent_at.replace(tzinfo=timezone.utc).timestamp() * 1000)
+        timestamp = int(cursor_message.sent_at.replace(tzinfo=timezone.utc).timestamp() * 1000)
 
     bridge_request = Request(
         f"{WHATSAPP_BRIDGE_URL}/history/fetch",
@@ -975,7 +982,10 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
     history_backfill_html = ""
     if selected_chat is not None:
         history_backfill_html = (
-            f'<div class="history-backfill"><button type="button" id="history-backfill" data-chat-id="{selected_chat}">'
+            '<div class="history-backfill">'
+            '<label for="history-backfill-before">Lücke ab Datum (optional)</label>'
+            '<input type="date" id="history-backfill-before" aria-label="Datum, ab dem Nachrichten fehlen">'
+            f'<button type="button" id="history-backfill" data-chat-id="{selected_chat}">'
             'Ältere WhatsApp-Nachrichten anfordern</button>'
             '<small id="history-backfill-status" aria-live="polite" hidden></small></div>'
         )
@@ -1199,11 +1209,13 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         document.getElementById('history-backfill')?.addEventListener('click', async (event) => {{
             const button = event.currentTarget;
             const status = document.getElementById('history-backfill-status');
+            const fromDate = document.getElementById('history-backfill-before')?.value;
             const originalLabel = button.textContent;
             button.disabled = true;
             button.textContent = 'Abruf wird angefordert …';
             try {{
-                const response = await fetch(`/api/chats/${{button.dataset.chatId}}/history/backfill`, {{ method: 'POST' }});
+                const dateQuery = fromDate ? `?from_date=${{encodeURIComponent(fromDate)}}` : '';
+                const response = await fetch(`/api/chats/${{button.dataset.chatId}}/history/backfill${{dateQuery}}`, {{ method: 'POST' }});
                 const result = await response.json();
                 if (!response.ok) throw new Error(result.detail || result.error || 'Älterer Verlauf konnte nicht angefordert werden');
                 status.textContent = `Anfrage nach ${{result.count}} älteren Nachrichten gesendet. WhatsApp muss sie noch bereitstellen.`;
