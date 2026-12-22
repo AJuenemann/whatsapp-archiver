@@ -192,6 +192,7 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
                 sender="Ada",
                 text="Original message with reaction",
                 source_key="target-message",
+                raw_data=json.dumps({"reactions": [{"key": {"remoteJid": "123456789@lid", "fromMe": False}, "text": "👍"}]}),
             )
         )
         session.add(
@@ -321,6 +322,7 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
     assert 'value="Smoke Test"' in conversation
     assert '<span class="reaction">😂</span>' not in conversation
     assert '<span class="reaction">☺️</span>' in conversation
+    assert '<span class="reaction">👍</span>' in conversation
     assert "reaction-event" not in conversation
     assert "Verschlüsselte Nachricht (Inhalt nicht verfügbar)" not in conversation
     assert "[secretEncryptedMessage]" not in conversation

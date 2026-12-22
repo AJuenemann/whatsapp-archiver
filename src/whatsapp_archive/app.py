@@ -449,6 +449,31 @@ def _reaction_details(message: Message) -> tuple[str, str] | None:
     return None
 
 
+def _embedded_reaction_details(message: Message) -> list[tuple[str, str]]:
+    if not message.raw_data:
+        return []
+    try:
+        raw_data = json.loads(message.raw_data)
+    except (TypeError, ValueError):
+        return []
+    reactions = raw_data.get("reactions") if isinstance(raw_data, dict) else None
+    if not isinstance(reactions, list):
+        return []
+    details = []
+    for reaction in reactions:
+        if not isinstance(reaction, dict):
+            continue
+        key = reaction.get("key") if isinstance(reaction.get("key"), dict) else {}
+        reactor = (
+            "You"
+            if key.get("fromMe") is True
+            else key.get("participant") or key.get("remoteJid") or str(message.id)
+        )
+        text = reaction.get("text")
+        details.append((reactor, text if isinstance(text, str) else ""))
+    return details
+
+
 def _chat_activity_predicate():
     return and_(
         Message.deleted_at.is_(None),
@@ -632,6 +657,20 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
         ).all()
         reactions_by_message: dict[int, dict[str, str]] = {}
         if selected_chat is not None:
+            embedded_reaction_rows = session.execute(
+                select(Message).where(
+                    Message.chat_id == selected_chat,
+                    Message.raw_data.contains('"reactions"'),
+                )
+            ).scalars()
+            for target_message in embedded_reaction_rows:
+                reactions = reactions_by_message.setdefault(target_message.id, {})
+                for reactor, text in _embedded_reaction_details(target_message):
+                    if text:
+                        reactions[reactor] = text
+                    else:
+                        reactions.pop(reactor, None)
+
             source_ids = {
                 source_key.split(":", 1)[0]: message_id
                 for message_id, source_key in session.execute(
