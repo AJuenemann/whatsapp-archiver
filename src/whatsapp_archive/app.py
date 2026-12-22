@@ -863,7 +863,12 @@ def _page(query: str, selected_chat: int | None, before: int | None = None) -> s
             versions_html = '<details class="versions"><summary>{} frühere Fassung(en)</summary>{}</details>'.format(
                 len(previous), "".join(f"<p>{html.escape(version.text)}</p>" for version in previous)
             )
-        deleted_html = '<small class="deleted">Auf WhatsApp gelöscht</small>' if message.deleted_at else ""
+        deleted_label = (
+            "Auf WhatsApp gelöscht · frühere Fassung im Archiv"
+            if previous
+            else "Auf WhatsApp gelöscht"
+        )
+        deleted_html = f'<small class="deleted">{deleted_label}</small>' if message.deleted_at else ""
         utc_attribute = ""
         if message.source_key is not None:
             utc_value = message.sent_at.replace(tzinfo=timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")

@@ -21,7 +21,7 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{data_dir / 'archive.db'}")
 
     import whatsapp_archive.app as app_module
-    from whatsapp_archive.models import Base, Chat, Media, Message
+    from whatsapp_archive.models import Base, Chat, Media, Message, MessageVersion
 
     importlib.reload(app_module)
     Base.metadata.create_all(bind=app_module.engine)
@@ -154,6 +154,25 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
                 source_key="source-5",
             )
         )
+        deleted_message = Message(
+            chat_id=chat.id,
+            identity_key="deleted-message",
+            sent_at=datetime(2025, 12, 31, 22, 19, 10),
+            deleted_at=datetime(2025, 12, 31, 22, 19, 11),
+            sender="Ada",
+            text="Archivierter Originaltext",
+            source_key="deleted-source",
+        )
+        session.add(deleted_message)
+        session.flush()
+        session.add(
+            MessageVersion(
+                message_id=deleted_message.id,
+                sent_at=deleted_message.sent_at,
+                sender=deleted_message.sender,
+                text=deleted_message.text,
+            )
+        )
         session.add(
             Message(
                 chat_id=chat.id,
@@ -272,6 +291,8 @@ def test_root_page_renders_and_keeps_js_template_literal(monkeypatch, tmp_path):
     assert names[4] == "+987654321"
     assert "`/chats/${chatId}`" in html
     assert "Readable WhatsApp test" in html
+    assert "Auf WhatsApp gelöscht · frühere Fassung im Archiv" in html
+    assert "Archivierter Originaltext" in html
     assert "Dokument" in html
     assert "Nachricht gelöscht" in html
     assert "[conversation]" not in html
